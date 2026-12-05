@@ -47,6 +47,7 @@ Copy [`.env.example`](.env.example) to `.env` in the project directory and fill 
 | `GITHUB_QUEUE` | Private queue as `OWNER/REPOSITORY`, not a URL |
 | `GITHUB_QUEUE_ID` | Numeric ID of the private queue |
 | `GITHUB_OWNER_ID` | Numeric GitHub user ID expected on requests and replies |
+| `GITHUB_WAKE_STATE` | Optional wake delivery database path; use writable persistent storage |
 
 **Option A: Docker Compose.** From the directory containing `.env`:
 
@@ -78,13 +79,16 @@ The default uses no Discord webhooks, public posts, automatic task execution, or
 
 ## Optional integrations
 
-All three are opt-in. The manual queue works without them.
+These integrations are opt-in. The manual queue works without them.
 
 | Option | What it does |
 |---|---|
 | [Signed GitHub webhook](docs/webhook.md) | Sends a generic private Discord notification when an approved result is ready. |
-| [Automatic pickup](docs/wake.md) | Posts only the ticket number to a dedicated private draft PR; a compatible GitHub event automation can wake your Dot. Keep the scheduled/manual fallback. |
-| [Discord MCP](docs/mcp-discord.md) | Gives a compatible MCP client one tool to post an approved message to a dedicated Discord channel. It is not a native ChatGPT Dot connector or a replacement for the queue. |
+| [Automatic pickup](docs/wake.md) | Persists pending notifications and posts only the ticket number to a dedicated private draft PR. A compatible GitHub event can wake your Dot. Keep the scheduled/manual fallback. |
+| [Task reader MCP](docs/mcp-tasks.md) | Lets an authorized MCP client read tasks for one configured server and request channel. It does not wake the client, execute tasks, or publish replies. |
+| [Discord publishing MCP](docs/mcp-discord.md) | Gives a compatible MCP client one tool to post an approved message to a dedicated Discord channel. It is not a native ChatGPT Dot connector or a replacement for the queue. |
+
+Wake signals, task reads, and publishing are separate. A signal does not include request text or approve execution. A successful signal write does not prove that the Dot ran; only a verified result on the private issue proves a reply was recorded. No generic inbound webhook for a ChatGPT Dot is assumed; use [supported app events](https://learn.chatgpt.com/docs/automations) or scheduled/manual pickup.
 
 ## Privacy and troubleshooting
 

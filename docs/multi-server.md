@@ -18,3 +18,5 @@ Multi-server mode is opt-in. The default `fixed` mode still uses one server, cha
 - Team members run `/dot-task` in their request channel and `/dot-status` in their reply channel. Responses are ephemeral and only the original requester can retrieve a result. Optional completion DMs contain no request or response text and require matching active server settings and current role membership.
 - Changing the request channel prevents old results from being retrieved through Discord under the new configuration. They remain in the private GitHub queue; use that queue for manual handling or restore the original settings if appropriate.
 - All configured servers share **one private GitHub queue**. Its owner and collaborators can see all requests and results. Install only on servers whose administrators you trust and tell members who can see their submissions. Use a separate bot deployment and private queue when operator or collaborator access must be isolated.
+
+- An optional [MCP task reader](mcp-tasks.md) is pinned to one approved server and request channel per instance. It is an operator tool, not a way to grant Discord members access to the private queue.

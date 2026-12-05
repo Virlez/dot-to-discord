@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,26 +38,55 @@ class BotIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.interaction = Mock(id=106, user=Mock(id=107), response=Mock(defer=AsyncMock()),
                                 followup=Mock(send=AsyncMock()))
 
-    async def test_wake_runs_after_receipt_and_does_not_replace_it_on_failure(self):
-        calls = []
-        self.queue.submit.return_value = 22
-        self.interaction.followup.send.side_effect = lambda *a, **k: calls.append("receipt")
+    async def test_intent_precedes_remote_submit_and_receipt_wakes_worker(self):
+        order = []
+        self.queue.config = C
+        self.queue.submit.side_effect = lambda *a: order.append("issue") or 22
+        self.bot.outbox = Mock()
+        self.bot.outbox.reserve.side_effect = lambda *a: order.append("intent")
+        self.bot.outbox.bind.side_effect = lambda *a: order.append("bind")
+        self.interaction.followup.send.side_effect = lambda *a, **k: order.append("receipt")
+        self.bot.wake_event = Mock()
+        self.bot.wake_event.set.side_effect = lambda: order.append("notify")
 
-        def failed_wake(queue, number, anchor):
-            calls.append((number, anchor))
-            raise BridgeError("sensitive details must not reach logs or chat")
+        await self.bot.submit_request(self.interaction, "a task")
+        self.assertEqual(order, ["intent", "issue", "bind", "receipt", "notify"])
 
-        with patch("bot.signal_wake", side_effect=failed_wake), self.assertLogs(level="WARNING") as logs:
-            await self.bot.submit_request(self.interaction, "a task")
-        self.assertEqual(calls, ["receipt", (22, 13)])
-        self.assertNotIn("sensitive details", "\n".join(logs.output))
-        self.assertEqual(self.interaction.followup.send.await_count, 1)
+    async def test_invalid_input_does_not_reserve_or_submit(self):
+        self.queue.config = C
+        self.bot.outbox = Mock()
+        await self.bot.submit_request(self.interaction, "")
+        self.bot.outbox.reserve.assert_not_called()
+        self.queue.submit.assert_not_called()
 
-    async def test_no_wake_when_issue_not_confirmed(self):
+    async def test_unconfirmed_issue_keeps_intent_without_binding(self):
+        self.queue.config = C
+        self.bot.outbox = Mock()
         self.queue.submit.side_effect = BridgeError("not confirmed")
-        with patch("bot.signal_wake") as wake:
+        await self.bot.submit_request(self.interaction, "request")
+        self.bot.outbox.reserve.assert_called_once_with(C, 107, 106)
+        self.bot.outbox.bind.assert_not_called()
+
+    async def test_unavailable_outbox_preserves_queue_submission(self):
+        self.queue.config = C
+        self.queue.submit.return_value = 22
+        self.bot.outbox = Mock()
+        self.bot.outbox.reserve.side_effect = sqlite3.OperationalError("sensitive path")
+        with self.assertLogs(level="WARNING") as logs:
             await self.bot.submit_request(self.interaction, "a task")
-        wake.assert_not_called()
+        self.queue.submit.assert_called_once_with(107, 106, "a task")
+        self.bot.outbox.bind.assert_not_called()
+        self.assertIn("Request #22 queued", self.interaction.followup.send.await_args.args[0])
+        self.assertNotIn("sensitive path", "\n".join(logs.output))
+
+    async def test_worker_initialization_failure_does_not_prevent_bot_setup(self):
+        self.bot.outbox = Mock()
+        self.bot.outbox.initialize.side_effect = sqlite3.OperationalError("not writable")
+        with patch.object(self.bot.tree, "sync", new=AsyncMock()) as sync, self.assertLogs(level="WARNING"):
+            await self.bot.setup_hook()
+        sync.assert_awaited_once()
+        self.assertIsNone(self.bot.wake_worker)
+        self.assertIsNone(self.bot.outbox)
 
     async def test_listener_only_starts_when_enabled_and_is_cleaned_up(self):
         normal = BridgeBot(C, self.queue)

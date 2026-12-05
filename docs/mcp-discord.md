@@ -1,6 +1,6 @@
 # Optional Discord publishing through MCP
 
-This local MCP server exposes one action: publish approved text to the channel bound to a dedicated incoming Discord webhook. It runs in a client that supports `stdio` MCP servers, such as Codex. It does not connect a ChatGPT Dot to Discord, wake a Dot, read messages, send DMs, or manage servers. It is not a replacement for the private queue.
+This local MCP server exposes one action: publish approved text to the channel bound to a dedicated incoming Discord webhook. It runs in a client that supports `stdio` MCP servers, such as Codex. It does not connect a ChatGPT Dot to Discord, wake a Dot, read messages, send DMs, or manage servers. It is not a replacement for the private queue. For scoped reads, use the separate [MCP task reader](mcp-tasks.md).
 
 ## Setup
 

@@ -18,6 +18,6 @@ The bot puts Discord requests in a **private** GitHub issue queue for your own D
    With Python, `python bot.py --check` validates settings offline. `python bot.py --check-github` only reads repository metadata; it does not test Discord access or GitHub write permissions.
 5. Give your Dot the [setup prompt](dot-setup.md), with your own IDs and no tokens. Submit a harmless `/dot-task` in the request channel, ask your Dot to check its queue, and approve a reply. Run `/dot-status number:<issue number>` in the reply channel using the same Discord account. Confirm that another user cannot read that result.
 
-For more than one server, use the [multi-server setup](multi-server.md). After the manual test works, you can optionally enable [private notifications](webhook.md), [event-based pickup](wake.md), or [MCP publishing](mcp-discord.md).
+For more than one server, use the [multi-server setup](multi-server.md). After the manual test works, you can optionally enable [private notifications](webhook.md), [event-based pickup](wake.md), [MCP task reading](mcp-tasks.md), or [MCP publishing](mcp-discord.md).
 
 **Commands missing?** Verify the bot is online, installed on the intended server, and can access the channel. **GitHub check failed?** Check the exact repository name, numeric ID, visibility, token scope, and expiration. **No result?** Check that your Dot has processed the issue and written the approved response with the required result marker.
