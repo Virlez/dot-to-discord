@@ -6,3 +6,6 @@ __pycache__/
 .venv/
 
 .venv-cache/
+
+.dot-webhook.sqlite3*
+.mcp-venv/

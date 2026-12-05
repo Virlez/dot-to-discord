@@ -3,23 +3,36 @@ import argparse
 import asyncio
 import logging
 import os
+from dataclasses import dataclass, field
 
 import discord
 from discord import app_commands
 from dotenv import dotenv_values
 
-from bridge import Config, Queue, BridgeError, allowed
+from bridge import Config, Queue, BridgeError, ISSUE_LIMIT, allowed
+from github_hook import start_hook
+from wake import signal_wake
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
+@dataclass(frozen=True)
+class Features:
+    wake_pr: int | None = None
+    webhook_secret: str = field(default="", repr=False)
+    webhook_port: int = 8080
+    webhook_state: str = ".dot-webhook.sqlite3"
+
+
 class BridgeBot(discord.Client):
-    def __init__(self, config, queue):
+    def __init__(self, config, queue, features=None):
         intents = discord.Intents.none()
         intents.guilds = True
         super().__init__(intents=intents, allowed_mentions=NO_MENTIONS)
         self.config = config
         self.queue = queue
+        self.features = features or Features()
+        self.hook_runner = None
         self.guild_target = discord.Object(id=config.guild)
         self.tree = app_commands.CommandTree(self)
         self.register_commands()
@@ -27,6 +40,36 @@ class BridgeBot(discord.Client):
     async def setup_hook(self):
         await asyncio.to_thread(self.queue.verify_private)
         await self.tree.sync(guild=self.guild_target)
+        if self.features.webhook_secret:
+            self.hook_runner = await start_hook(
+                self.queue, self.features.webhook_secret, self.features.webhook_port,
+                self.features.webhook_state, self.notify_ready,
+            )
+
+    async def close(self):
+        try:
+            if self.hook_runner is not None:
+                runner, self.hook_runner = self.hook_runner, None
+                await runner.cleanup()
+        finally:
+            await super().close()
+
+    async def notify_ready(self, requester, number):
+        await asyncio.wait_for(self.wait_until_ready(), timeout=12)
+        guild = self.get_guild(self.config.guild)
+        if guild is None:
+            return
+        try:
+            member = await guild.fetch_member(requester)
+            if member.id != requester or member.bot or not any(r.id == self.config.role for r in member.roles):
+                return
+            await member.send(
+                f"Request #{number} has a response. Use /dot-status in the original server channel to view it.",
+                allowed_mentions=NO_MENTIONS,
+            )
+        except (discord.Forbidden, discord.NotFound):
+            # Never post in a public channel when a DM is unavailable.
+            return
 
     async def check_access(self, interaction):
         member = interaction.user
@@ -46,6 +89,24 @@ class BridgeBot(discord.Client):
         await interaction.followup.send(response, ephemeral=True, allowed_mentions=NO_MENTIONS,
                                         suppress_embeds=True)
 
+    async def submit_request(self, interaction, request):
+        number = None
+
+        def create():
+            nonlocal number
+            number = self.queue.submit(interaction.user.id, interaction.id, request)
+            return f"Request #{number} queued. Use /dot-status here to check it. If this times out, ask the bridge owner before retrying."
+
+        try:
+            await self.run_private(interaction, create)
+        finally:
+            if number is not None and self.features.wake_pr is not None:
+                try:
+                    await asyncio.to_thread(signal_wake, self.queue, number, self.features.wake_pr)
+                except BridgeError:
+                    # An optional wake failure must not undo the existing ticket or receipt.
+                    logging.warning("Wake signal failed for request #%d; manual and scheduled checks still work.", number)
+
     def register_commands(self):
         @self.tree.command(name="dot-task", description="Send a private request to the configured Dot.", guild=self.guild_target)
         @app_commands.describe(request="Requests go to a private GitHub queue. Do not send secrets.")
@@ -54,11 +115,7 @@ class BridgeBot(discord.Client):
             if not await self.check_access(interaction):
                 return
 
-            def create():
-                number = self.queue.submit(interaction.user.id, interaction.id, request)
-                return f"Request #{number} queued. Use /dot-status here to check it. If this times out, ask the bridge owner before retrying."
-
-            await self.run_private(interaction, create)
+            await self.submit_request(interaction, request)
 
         @self.tree.command(name="dot-status", description="Read the response to one of your requests.", guild=self.guild_target)
         @app_commands.checks.cooldown(4, 60, key=lambda i: (i.guild_id, i.user.id))
@@ -95,6 +152,25 @@ def load_config(path=".env"):
     return Config.from_env(settings)
 
 
+def load_features(path=".env"):
+    known = ("GITHUB_WAKE_PR", "GITHUB_WEBHOOK_SECRET", "PORT", "GITHUB_WEBHOOK_STATE")
+    raw = dotenv_values(path, interpolate=False)
+    values = {key: os.environ.get(key, raw.get(key)) or "" for key in known}
+    wake = values["GITHUB_WAKE_PR"]
+    if wake and (not wake.isascii() or not wake.isdecimal() or len(wake) > 10 or not 1 <= int(wake) <= ISSUE_LIMIT):
+        raise ValueError("GITHUB_WAKE_PR must be a positive pull request number.")
+    secret = values["GITHUB_WEBHOOK_SECRET"]
+    if secret and (len(secret) < 32 or any(ch.isspace() for ch in secret)):
+        raise ValueError("GITHUB_WEBHOOK_SECRET needs at least 32 characters and no whitespace.")
+    port = values["PORT"] or "8080"
+    if secret and (not port.isascii() or not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535):
+        raise ValueError("PORT must be between 1 and 65535 when the webhook is enabled.")
+    state = values["GITHUB_WEBHOOK_STATE"] or ".dot-webhook.sqlite3"
+    if secret and (state == ":memory:" or any(ord(char) < 32 for char in state)):
+        raise ValueError("GITHUB_WEBHOOK_STATE must be a persistent file path.")
+    return Features(int(wake) if wake else None, secret, int(port) if secret else 8080, state)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the Dot-to-Discord bridge or check its configuration.")
     mode = parser.add_mutually_exclusive_group()
@@ -103,6 +179,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         config = load_config()
+        features = load_features()
         if args.check:
             print("Local configuration is valid. No network checks were run.")
             return
@@ -111,7 +188,7 @@ def main(argv=None):
             queue.verify_private()
             print("GitHub can read the expected private repository. No issues were written and Discord was not contacted.")
             return
-        BridgeBot(config, queue).run(config.discord_token)
+        BridgeBot(config, queue, features).run(config.discord_token)
     except (ValueError, BridgeError) as error:
         raise SystemExit(str(error)) from None
     except discord.LoginFailure:

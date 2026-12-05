@@ -64,13 +64,23 @@ python bot.py
 
 On PowerShell, activate with `.\.venv\Scripts\Activate.ps1`, or run `.\.venv\Scripts\python.exe` directly. `--check` validates the local settings without making any network calls. `--check-github` also verifies the expected private repository via a read-only request; it does not test issue write permissions or connect to Discord.
 
-On a host such as Railway, deploy the included Dockerfile as a single background worker and set the variables in the host dashboard. No inbound port or public domain is needed. The bot checks queue visibility before registering commands and before each queue operation. Do not run multiple instances against the same Discord app.
+On a host such as Railway, deploy the included Dockerfile as a single background worker and set the variables in the host dashboard. No inbound port or public domain is needed unless you enable the optional GitHub webhook. The bot checks queue visibility before registering commands and before each queue operation. Do not run multiple instances against the same Discord app.
 
 ## 4. Connect your own Dot
 
 Start with the [installation prompt and protocol](docs/dot-setup.md). Test with a harmless request in your dedicated channel, then ask your Dot to check the private queue. After the Dot writes the response, the requester can use `/dot-status number:<issue number>` in the same channel.
 
 The default uses no Discord webhooks, public posts, automatic task execution, or unpublished platform APIs. Confirm your GitHub connection and the manual round trip before trying the optional scheduled check. Availability and timing of scheduled checks depend on your account.
+
+## Optional integrations
+
+All three are opt-in. The manual queue works without them.
+
+| Option | What it does |
+|---|---|
+| [Signed GitHub webhook](docs/webhook.md) | Sends a generic private Discord notification when an approved result is ready. |
+| [Automatic pickup](docs/reveil.md) | Posts only the ticket number to a dedicated private draft PR; a compatible GitHub event automation can wake your Dot. Keep the scheduled/manual fallback. |
+| [Discord MCP](docs/mcp-discord.md) | Gives a compatible MCP client one tool to post an approved message to a dedicated Discord channel. It is not a native ChatGPT Dot connector or a replacement for the queue. |
 
 ## Privacy and troubleshooting
 
@@ -85,4 +95,4 @@ The default uses no Discord webhooks, public posts, automatic task execution, or
 python -m unittest discover -s tests -v
 ```
 
-The tests use fake GitHub responses and Discord interactions. They do not require credentials, submit real requests, or validate live hosting.
+The tests use fake GitHub responses and Discord interactions. They do not require credentials, submit real requests, or validate live hosting. To test the optional MCP integration as well, install `requirements-mcp.txt` in the test environment.
