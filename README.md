@@ -12,6 +12,10 @@ Discord /dot-status ← bridge ← private issue comment
 
 The bridge does not create a second assistant, send anything to an OpenAI API, or read ordinary Discord messages or DMs. A request does not wake a Dot directly. The baseline works by asking your Dot to check its queue; you can add a periodic check if your Dot supports scheduled GitHub tasks. This is a community project, not an official Discord or OpenAI integration.
 
+**Quick start:** set up the accounts below, copy `.env.example` to `.env`,
+then run `docker compose up --build -d`. Or use Python and the configuration
+checks in Step 3. [Guide de démarrage en français](docs/demarrage.md).
+
 ## 1. Set up Discord
 
 1. Create your own bot in the [Discord Developer Portal](https://discord.com/developers/applications). Keep the bot token in your host's secret manager.
@@ -27,7 +31,7 @@ The bridge does not create a second assistant, send anything to an OpenAI API, o
 
 ## 3. Run the bridge
 
-Set the variables in [`.env.example`](.env.example) in your host (for example, in a dedicated Railway service) or export them in your terminal. Python does not read `.env` automatically. Never commit tokens or put them in Discord, an issue, a log, or a Dot prompt.
+Copy [`.env.example`](.env.example) to `.env` in the project directory and fill it in locally. Or copy the same keys into your host's secret manager (for example, in a dedicated Railway service). Host environment variables take precedence. Never commit `.env` or put tokens in Discord, an issue, a log, or a Dot prompt.
 
 | Name | What to set |
 |---|---|
@@ -40,16 +44,27 @@ Set the variables in [`.env.example`](.env.example) in your host (for example, i
 | `GITHUB_QUEUE_ID` | Numeric ID of the private queue |
 | `GITHUB_OWNER_ID` | Numeric GitHub user ID expected on requests and replies |
 
-Run with Python 3.12:
+**Option A: Docker Compose.** From the directory containing `.env`:
+
+```sh
+docker compose up --build -d
+docker compose logs -f bridge
+```
+
+**Option B: Python 3.12.**
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
+python bot.py --check
+python bot.py --check-github
 python bot.py
 ```
 
-Or deploy the included Dockerfile as a single **background worker**, with the same variables. No inbound port or public domain is needed. The bot checks queue visibility before registering commands and before each queue operation. Do not run multiple instances against the same Discord app.
+On PowerShell, activate with `.\.venv\Scripts\Activate.ps1`, or run `.\.venv\Scripts\python.exe` directly. `--check` validates the local settings without making any network calls. `--check-github` also verifies the expected private repository via a read-only request; it does not test issue write permissions or connect to Discord.
+
+On a host such as Railway, deploy the included Dockerfile as a single background worker and set the variables in the host dashboard. No inbound port or public domain is needed. The bot checks queue visibility before registering commands and before each queue operation. Do not run multiple instances against the same Discord app.
 
 ## 4. Connect your own Dot
 
