@@ -1,10 +1,12 @@
 """Discord slash commands for a single guild, channel, and role."""
+import argparse
 import asyncio
 import logging
 import os
 
 import discord
 from discord import app_commands
+from dotenv import dotenv_values
 
 from bridge import Config, Queue, BridgeError, allowed
 
@@ -78,10 +80,38 @@ class BridgeBot(discord.Client):
                 await interaction.response.send_message(text, ephemeral=True, allowed_mentions=NO_MENTIONS)
 
 
-def main():
+REQUIRED_SETTINGS = (
+    "DISCORD_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID", "DISCORD_ROLE_ID",
+    "GITHUB_TOKEN", "GITHUB_QUEUE", "GITHUB_QUEUE_ID", "GITHUB_OWNER_ID",
+)
+
+
+def load_config(path=".env"):
+    file_values = dotenv_values(path, interpolate=False)
+    settings = {key: os.environ.get(key, file_values.get(key)) or "" for key in REQUIRED_SETTINGS}
+    missing = [key for key, value in settings.items() if not value.strip()]
+    if missing:
+        raise ValueError("Missing settings: " + ", ".join(missing) + ". Copy .env.example to .env or set host variables.")
+    return Config.from_env(settings)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run the Dot-to-Discord bridge or check its configuration.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Validate local settings without connecting anywhere.")
+    mode.add_argument("--check-github", action="store_true", help="Read the configured private GitHub repository metadata only.")
+    args = parser.parse_args(argv)
     try:
-        config = Config.from_env(os.environ)
-        BridgeBot(config, Queue(config)).run(config.discord_token)
+        config = load_config()
+        if args.check:
+            print("Local configuration is valid. No network checks were run.")
+            return
+        queue = Queue(config)
+        if args.check_github:
+            queue.verify_private()
+            print("GitHub can read the expected private repository. No issues were written and Discord was not contacted.")
+            return
+        BridgeBot(config, queue).run(config.discord_token)
     except (ValueError, BridgeError) as error:
         raise SystemExit(str(error)) from None
     except discord.LoginFailure:
