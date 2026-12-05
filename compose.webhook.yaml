@@ -5,8 +5,3 @@ services:
     environment:
       PORT: "8080"
       GITHUB_WEBHOOK_STATE: /var/lib/dot-bridge/webhook.sqlite3
-    volumes:
-      - webhook-state:/var/lib/dot-bridge
-
-volumes:
-  webhook-state:

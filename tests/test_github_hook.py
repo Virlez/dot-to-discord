@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 import hashlib
 import hmac
 from io import BytesIO
@@ -34,8 +35,8 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
                       "sender": {"id": 105}, "issue": self.issue, "comment": self.comment}
         self.client, self.pending = await self.open_client()
 
-    async def open_client(self):
-        app, pending = make_app(self.queue, self.secret, self.state, self.notify)
+    async def open_client(self, queue=None, route_queue=None):
+        app, pending = make_app(queue or self.queue, self.secret, self.state, self.notify, route_queue=route_queue)
         client = TestClient(TestServer(app))
         await client.start_server()
         self.addAsyncCleanup(client.close)
@@ -121,6 +122,31 @@ class HookTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.send(), 202)
         await self.drain()
         self.notify.assert_awaited_once_with(106, 12)
+
+    async def test_multi_notification_carries_verified_origin_and_skips_unconfigured_guild(self):
+        root = Mock(spec=Queue, config=replace(self.config, mode="multi", guild=0, channel=0, role=0))
+        resolve = AsyncMock(side_effect=lambda guild, channel: self.queue if (guild, channel) == (101, 102) else None)
+        client, pending = await self.open_client(root, resolve)
+        other = self.issue | {"body": task_body(replace(self.config, guild=201, channel=202), 106, 107, "wrong origin")}
+        self.assertEqual(await self.send(self.event | {"issue": other}, client=client), 202)
+        await self.drain(pending)
+        self.notify.assert_not_called()
+        self.queue.call.assert_not_called()
+        self.assertEqual(await self.send(client=client), 202)
+        await self.drain(pending)
+        self.notify.assert_awaited_once_with(106, 12, 101, 102)
+        root.call.assert_not_called()
+
+    async def test_multi_hook_refuses_if_api_issue_is_bound_to_another_guild(self):
+        root = Mock(spec=Queue, config=replace(self.config, mode="multi", guild=0, channel=0, role=0))
+        resolve = AsyncMock(return_value=self.queue)
+        client, pending = await self.open_client(root, resolve)
+        other = self.issue | {"body": task_body(replace(self.config, guild=201, channel=202), 106, 107, "wrong origin")}
+        self.queue.call.side_effect = [other]
+        self.assertEqual(await self.send(client=client), 202)
+        await self.drain(pending)
+        self.notify.assert_not_called()
+        self.queue.call.assert_called_once_with("/issues/12")
 
     async def test_payload_size_limit(self):
         self.assertEqual(await self.send(b"x" * (1024 * 1024 + 1)), 413)

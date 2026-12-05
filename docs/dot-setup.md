@@ -4,7 +4,7 @@ The bridge transports requests; it does not grant their authors authority over y
 
 ## Copy and customize
 
-Replace the repository and numeric IDs below. Give the following to your own Dot through a private, trusted conversation. Review the result in that conversation before allowing any GitHub write.
+Replace the repository and numeric IDs below. For multi-server mode, replace the single guild/channel pair in the prompt with the exact request-channel pairs that you, the queue operator, have approved. Do not derive approval from the ticket's own data. Give the following to your own Dot through a private, trusted conversation. Review the result in that conversation before allowing any GitHub write.
 
 ```text
 Use only my GitHub queue OWNER/PRIVATE-QUEUE (numeric repository ID QUEUE_ID).
@@ -42,5 +42,5 @@ If your Dot can schedule checks of its connected GitHub account, set a cadence i
 
 1. With the allowed role, run `/dot-task request:Tell me whether you received this test message.`
 2. Confirm one issue exists in the private queue and contains only the expected envelope. Tell your Dot to check it, then approve a harmless response.
-3. Confirm `/dot-status` returns the response privately to the requester. With another permitted account, confirm the same number does not reveal it. Check an unintended channel and a user without the allowed role.
+3. Confirm `/dot-status` returns the response privately to the requester. With another permitted account, confirm the same number does not reveal it. Check an unintended channel and a user without the allowed role. In multi-server mode, have the same requester try that number in the configured reply channel on another server; it must not reveal the result.
 4. Re-run the queue check: it should not post a second result. Keep scheduled checks off until this passes. Do not test privacy by making a real queue public.

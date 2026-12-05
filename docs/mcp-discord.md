@@ -1,30 +1,15 @@
-# Publication Discord via MCP (facultatif)
+# Optional Discord publishing through MCP
 
-Ce petit serveur MCP local expose **une seule action** : publier un texte dans
-le salon associé à un webhook entrant Discord. Il est prévu pour un client
-qui peut lancer un serveur MCP en mode `stdio`, comme Codex. Il ne connecte
-pas automatiquement un Dot ChatGPT à Discord, ne réveille pas le Dot et ne
-remplace ni la file GitHub privée ni les commandes du bot. Il ne lit aucun
-message, ne gère aucun salon et n’envoie pas de MP.
+This local MCP server exposes one action: publish approved text to the channel bound to a dedicated incoming Discord webhook. It runs in a client that supports `stdio` MCP servers, such as Codex. It does not connect a ChatGPT Dot to Discord, wake a Dot, read messages, send DMs, or manage servers. It is not a replacement for the private queue.
 
-## Installation
+## Setup
 
-1. Dans Discord, crée un [webhook entrant dédié](https://support.discord.com/hc/fr/articles/228383668-Intro-aux-webhooks)
-   dans le **salon texte** voulu. Essaie d’abord dans un salon privé de test.
-   Garde son URL secrète : toute personne qui la détient peut y publier.
-2. Sur le poste qui exécute ton client MCP, installe la dépendance facultative :
-   `python -m pip install -r requirements-mcp.txt` (Python 3.12 recommandé,
-   dans un environnement virtuel dédié). L’installation du bot ne nécessite
-   pas cette dépendance.
-3. Fournis l’URL via la variable d’environnement `DISCORD_POST_WEBHOOK_URL`
-   au processus qui lance le client MCP, en utilisant ton gestionnaire de
-   secrets. Ne colle pas l’URL dans le chat, dans Git, dans le fichier TOML ou
-   dans des arguments de commande. Le serveur lit uniquement son environnement.
-4. Redémarre le client et vérifie que seul `send_discord_message` apparaît.
+1. Create a dedicated [incoming webhook](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks) in the intended Discord text channel. Start with a private test channel. Anyone with the URL can publish there; keep it secret.
+2. On the machine running your MCP client, install the optional dependencies with `python -m pip install -r requirements-mcp.txt`. A separate Python 3.12 virtual environment is recommended. The bridge bot does not need these packages.
+3. Pass the secret to the client process as `DISCORD_POST_WEBHOOK_URL` using a secret manager. Do not paste it in chat, add it to Git or TOML, or place it in command arguments.
+4. Restart the client and confirm it exposes only `send_discord_message`.
 
-Pour [Codex](https://developers.openai.com/codex/mcp), ajoute une configuration
-dans ton fichier utilisateur `~/.codex/config.toml`, avec des chemins absolus
-sur le poste exécutant le serveur :
+For [Codex](https://developers.openai.com/codex/mcp), add this to your user `~/.codex/config.toml`, using absolute paths on the machine that runs the server:
 
 ```toml
 [mcp_servers.discord_publish]
@@ -35,23 +20,11 @@ enabled_tools = ["send_discord_message"]
 default_tools_approval_mode = "prompt"
 ```
 
-Sous Windows, le chemin du Python de l’environnement virtuel se termine par
-`Scripts/python.exe`. Utilise les chemins locaux de ton propre poste. Si ton
-client ne prend pas en charge les approbations par outil, n'active pas l'envoi
-autonome : relis le texte, vérifie le salon et autorise explicitement le message
-avant l’appel. Un serveur MCP local n’est pas à lui seul un connecteur natif
-dans une conversation Dot.
+On Windows, the virtual environment Python ends in `Scripts/python.exe`. If your client does not support tool approval, do not enable autonomous posting. Review and explicitly approve the exact text and verify the destination before invoking the tool.
 
-## Limites et essai
+## Limits
 
-- Le webhook choisit le salon. Aucun paramètre de destination, fil ou mention
-  n’est exposé au client MCP. Les mentions et aperçus sont désactivés.
-- Seul un texte de 1 800 unités UTF-16 au plus est accepté. Le serveur attend
-  que Discord lui renvoie un identifiant de message. Si l’envoi n’est pas
-  confirmé, vérifie le salon avant toute nouvelle tentative.
-- Le serveur ne suit pas les redirections et ne renvoie pas l’URL secrète ni
-  le corps des erreurs HTTP. Il n’ouvre pas de port local.
-- Pour un essai réel, valide un message inoffensif dans le salon de test.
-  Contrôle ensuite qu’il n’a été publié qu’une fois et au bon endroit.
-- Pour désactiver l’accès, retire la configuration MCP et révoque le webhook
-  dans Discord. Révoque-le immédiatement si son URL a été exposée.
+- The webhook sets the destination. The tool does not expose a server, channel, thread or mention parameter. It disables mentions and link previews.
+- Input is limited to 1,800 UTF-16 code units. The server requires Discord to return a message ID to report success. Check the target channel before retrying an ambiguous send.
+- The server does not follow redirects, disclose the secret URL or HTTP error bodies, or open a local port.
+- Use a harmless test message and verify it appears only once in the intended channel. To disconnect, remove the MCP configuration and revoke the webhook. Revoke the webhook promptly if its URL is exposed.

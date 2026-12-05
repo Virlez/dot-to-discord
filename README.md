@@ -1,6 +1,6 @@
 # Dot to Discord
 
-A small, self-hosted bridge between one Discord server and your own ChatGPT Dot. The public code is a template. **Create a separate private GitHub repository for requests.** Do not use this repository as a queue.
+A small, self-hosted bridge between Discord and your own ChatGPT Dot. The public code is a template. **Create a separate private GitHub repository for requests.** Do not use this repository as a queue.
 
 ```text
 Discord /dot-task → bridge → private GitHub issue
@@ -14,13 +14,15 @@ The bridge does not create a second assistant, send anything to an OpenAI API, o
 
 **Quick start:** set up the accounts below, copy `.env.example` to `.env`,
 then run `docker compose up --build -d`. Or use Python and the configuration
-checks in Step 3. [Guide de démarrage en français](docs/demarrage.md).
+checks in Step 3. [Step-by-step quickstart](docs/quickstart.md).
 
 ## 1. Set up Discord
 
 1. Create your own bot in the [Discord Developer Portal](https://discord.com/developers/applications). Keep the bot token in your host's secret manager.
-2. Install it to your intended server with the `bot` and `applications.commands` scopes. Create a dedicated text channel and role for people allowed to use the bridge. Grant the bot access to that channel but not Administrator. Leave privileged intents, including Message Content, disabled. Do not give the bot unrelated moderation or message-history permissions.
-3. Enable Discord Developer Mode and copy the server, channel and role IDs. Make sure the authorized role can use application commands in the channel.
+2. Install it to your intended server with the `bot` and `applications.commands` scopes. Create dedicated text channels and a role for people allowed to use the bridge. Grant the bot access to those channels but not Administrator. Leave privileged intents, including Message Content, disabled. Make sure the authorized role can use application commands in the configured channels.
+3. Choose a mode:
+   - **Fixed (default):** one server, one channel, one role. Enable Discord Developer Mode to copy their IDs.
+   - **[Multi-server](docs/multi-server.md):** one bot for multiple trusted servers. Set `DISCORD_MODE=multi`. Each server's administrator configures its own channels and role with `/dot-config`.
 
 ## 2. Create the private queue
 
@@ -36,9 +38,11 @@ Copy [`.env.example`](.env.example) to `.env` in the project directory and fill 
 | Name | What to set |
 |---|---|
 | `DISCORD_TOKEN` | Token of your dedicated bot |
-| `DISCORD_GUILD_ID` | Numeric Discord server ID |
-| `DISCORD_CHANNEL_ID` | Numeric ID of the dedicated text channel |
-| `DISCORD_ROLE_ID` | Numeric ID of the allowed Discord role, not @everyone |
+| `DISCORD_MODE` | `fixed` (default) or `multi` |
+| `DISCORD_GUILD_STATE` | In multi mode, SQLite path for per-server settings; use a persistent volume on a host |
+| `DISCORD_GUILD_ID` | Fixed mode only: numeric Discord server ID |
+| `DISCORD_CHANNEL_ID` | Fixed mode only: numeric ID of the dedicated text channel |
+| `DISCORD_ROLE_ID` | Fixed mode only: numeric ID of the allowed Discord role, not @everyone |
 | `GITHUB_TOKEN` | Fine-grained token limited to the private queue |
 | `GITHUB_QUEUE` | Private queue as `OWNER/REPOSITORY`, not a URL |
 | `GITHUB_QUEUE_ID` | Numeric ID of the private queue |
@@ -68,7 +72,7 @@ On a host such as Railway, deploy the included Dockerfile as a single background
 
 ## 4. Connect your own Dot
 
-Start with the [installation prompt and protocol](docs/dot-setup.md). Test with a harmless request in your dedicated channel, then ask your Dot to check the private queue. After the Dot writes the response, the requester can use `/dot-status number:<issue number>` in the same channel.
+Start with the [installation prompt and protocol](docs/dot-setup.md). Test with a harmless request in your dedicated channel, then ask your Dot to check the private queue. After the Dot writes the response, the requester can use `/dot-status number:<issue number>` in the configured reply channel (the request channel by default).
 
 The default uses no Discord webhooks, public posts, automatic task execution, or unpublished platform APIs. Confirm your GitHub connection and the manual round trip before trying the optional scheduled check. Availability and timing of scheduled checks depend on your account.
 
@@ -79,13 +83,13 @@ All three are opt-in. The manual queue works without them.
 | Option | What it does |
 |---|---|
 | [Signed GitHub webhook](docs/webhook.md) | Sends a generic private Discord notification when an approved result is ready. |
-| [Automatic pickup](docs/reveil.md) | Posts only the ticket number to a dedicated private draft PR; a compatible GitHub event automation can wake your Dot. Keep the scheduled/manual fallback. |
+| [Automatic pickup](docs/wake.md) | Posts only the ticket number to a dedicated private draft PR; a compatible GitHub event automation can wake your Dot. Keep the scheduled/manual fallback. |
 | [Discord MCP](docs/mcp-discord.md) | Gives a compatible MCP client one tool to post an approved message to a dedicated Discord channel. It is not a native ChatGPT Dot connector or a replacement for the queue. |
 
 ## Privacy and troubleshooting
 
-- The bot only accepts slash commands in one configured server and channel from members with the configured role. The request and numeric Discord identifiers are stored in the private queue; tell users this before giving them access. Do not accept secrets, private chat transcripts or data you cannot share with queue collaborators.
-- Replies are visible only to the same requester through Discord's ephemeral response. The repository owner and queue collaborators can still see the issue and comments in GitHub. Set a retention policy for these records and account logs.
+- The bot only accepts task and status commands from members with the configured role in their own server and the relevant configured channel. The request and numeric Discord identifiers are stored in the private queue; tell users this before giving them access. Do not accept secrets, private chat transcripts or data you cannot share with queue collaborators.
+- Replies are visible only to the same requester through Discord's ephemeral response. The repository owner and queue collaborators can still see all issues and comments in GitHub, across all configured servers. Use separate deployments and private queues if those operators or collaborators must not share access. Set a retention policy for these records and account logs.
 - If a submission times out, check the queue before resubmitting. GitHub may have created the issue before the response failed. If the role, token or queue configuration changes, recheck with a harmless request.
 - To disconnect, stop the worker, remove the Discord app or its channel access, revoke the token and disable any scheduled checks. If a token leaks, revoke it immediately. Deleting a secret from a commit does not undo exposure.
 
