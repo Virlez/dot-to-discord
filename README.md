@@ -1,2 +1,73 @@
-# dot-to-discord
-Connect your dot to discord with you custom bot
+# Dot to Discord
+
+A small, self-hosted bridge between one Discord server and your own ChatGPT Dot. The public code is a template. **Create a separate private GitHub repository for requests.** Do not use this repository as a queue.
+
+```text
+Discord /dot-task → bridge → private GitHub issue
+                              ↓
+Your Dot reads the issue and adds a reviewed response
+                              ↓
+Discord /dot-status ← bridge ← private issue comment
+```
+
+The bridge does not create a second assistant, send anything to an OpenAI API, or read ordinary Discord messages or DMs. A request does not wake a Dot directly. The baseline works by asking your Dot to check its queue; you can add a periodic check if your Dot supports scheduled GitHub tasks. This is a community project, not an official Discord or OpenAI integration.
+
+## 1. Set up Discord
+
+1. Create your own bot in the [Discord Developer Portal](https://discord.com/developers/applications). Keep the bot token in your host's secret manager.
+2. Install it to your intended server with the `bot` and `applications.commands` scopes. Create a dedicated text channel and role for people allowed to use the bridge. Grant the bot access to that channel but not Administrator. Leave privileged intents, including Message Content, disabled. Do not give the bot unrelated moderation or message-history permissions.
+3. Enable Discord Developer Mode and copy the server, channel and role IDs. Make sure the authorized role can use application commands in the channel.
+
+## 2. Create the private queue
+
+1. Create a new GitHub repository set to **Private**, with Issues enabled. Limit its collaborators to people allowed to read submissions and answers. Do not convert it to public, even after turning off the bridge.
+2. Create a [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) under the account you intend the Dot to use. Scope it to the private queue only, with **Issues: read and write** and the default **Metadata: read**. Do not grant the bot access to other repositories. Avoid classic tokens.
+3. Connect GitHub to your Dot and check it can see the exact private queue. This template expects the GitHub identity that creates issues via the token and the one that posts Dot responses to be the **same** account.
+4. Find the numeric IDs using authenticated GitHub API calls `gh api repos/OWNER/PRIVATE-QUEUE --jq .id` and `gh api user --jq .id`. Check that the CLI account is the expected one.
+
+## 3. Run the bridge
+
+Set the variables in [`.env.example`](.env.example) in your host (for example, in a dedicated Railway service) or export them in your terminal. Python does not read `.env` automatically. Never commit tokens or put them in Discord, an issue, a log, or a Dot prompt.
+
+| Name | What to set |
+|---|---|
+| `DISCORD_TOKEN` | Token of your dedicated bot |
+| `DISCORD_GUILD_ID` | Numeric Discord server ID |
+| `DISCORD_CHANNEL_ID` | Numeric ID of the dedicated text channel |
+| `DISCORD_ROLE_ID` | Numeric ID of the allowed Discord role, not @everyone |
+| `GITHUB_TOKEN` | Fine-grained token limited to the private queue |
+| `GITHUB_QUEUE` | Private queue as `OWNER/REPOSITORY`, not a URL |
+| `GITHUB_QUEUE_ID` | Numeric ID of the private queue |
+| `GITHUB_OWNER_ID` | Numeric GitHub user ID expected on requests and replies |
+
+Run with Python 3.12:
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+python bot.py
+```
+
+Or deploy the included Dockerfile as a single **background worker**, with the same variables. No inbound port or public domain is needed. The bot checks queue visibility before registering commands and before each queue operation. Do not run multiple instances against the same Discord app.
+
+## 4. Connect your own Dot
+
+Start with the [installation prompt and protocol](docs/dot-setup.md). Test with a harmless request in your dedicated channel, then ask your Dot to check the private queue. After the Dot writes the response, the requester can use `/dot-status number:<issue number>` in the same channel.
+
+The default uses no Discord webhooks, public posts, automatic task execution, or unpublished platform APIs. Confirm your GitHub connection and the manual round trip before trying the optional scheduled check. Availability and timing of scheduled checks depend on your account.
+
+## Privacy and troubleshooting
+
+- The bot only accepts slash commands in one configured server and channel from members with the configured role. The request and numeric Discord identifiers are stored in the private queue; tell users this before giving them access. Do not accept secrets, private chat transcripts or data you cannot share with queue collaborators.
+- Replies are visible only to the same requester through Discord's ephemeral response. The repository owner and queue collaborators can still see the issue and comments in GitHub. Set a retention policy for these records and account logs.
+- If a submission times out, check the queue before resubmitting. GitHub may have created the issue before the response failed. If the role, token or queue configuration changes, recheck with a harmless request.
+- To disconnect, stop the worker, remove the Discord app or its channel access, revoke the token and disable any scheduled checks. If a token leaks, revoke it immediately. Deleting a secret from a commit does not undo exposure.
+
+## Tests
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+The tests use fake GitHub responses and Discord interactions. They do not require credentials, submit real requests, or validate live hosting.
