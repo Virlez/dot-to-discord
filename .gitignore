@@ -11,3 +11,5 @@ __pycache__/
 .mcp-venv/
 
 .dot-guilds.sqlite3*
+
+.dot-wake.sqlite3*

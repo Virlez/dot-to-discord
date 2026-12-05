@@ -10,10 +10,10 @@ import discord
 from discord import app_commands
 from dotenv import dotenv_values
 
-from bridge import Config, Queue, BridgeError, ISSUE_LIMIT
+from bridge import Config, Queue, BridgeError, ISSUE_LIMIT, task_body
 from routing import Route, Routes, authorized_admin
 from github_hook import start_hook
-from wake import signal_wake
+from wake import Outbox
 
 NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -25,6 +25,7 @@ class Features:
     webhook_port: int = 8080
     webhook_state: str = ".dot-webhook.sqlite3"
     guild_state: str = ".dot-guilds.sqlite3"
+    wake_state: str = ".dot-wake.sqlite3"
 
 
 class BridgeBot(discord.Client):
@@ -37,6 +38,10 @@ class BridgeBot(discord.Client):
         self.features = features or Features()
         self.hook_runner = None
         self.routes = Routes(config, self.features.guild_state)
+        self.outbox = (Outbox(queue, self.features.wake_pr, self.features.wake_state, self.routes.get)
+                       if self.features.wake_pr is not None else None)
+        self.wake_event = asyncio.Event()
+        self.wake_worker = None
         self.guild_target = discord.Object(id=config.guild) if config.mode == "fixed" else None
         tree_options = {}
         if config.mode == "multi":
@@ -58,8 +63,33 @@ class BridgeBot(discord.Client):
                 self.features.webhook_state, self.notify_ready, **routing,
             )
 
+        if self.outbox is not None:
+            try:
+                await asyncio.to_thread(self.outbox.initialize)
+            except sqlite3.Error:
+                logging.warning("The wake outbox cannot initialize. Manual and scheduled pickup remain available.")
+                self.outbox = None
+            else:
+                self.wake_worker = asyncio.create_task(self.drain_wake_outbox())
+
+    async def drain_wake_outbox(self):
+        while True:
+            self.wake_event.clear()
+            try:
+                await asyncio.to_thread(self.outbox.run_pending)
+            except sqlite3.Error:
+                logging.warning("The wake outbox cannot open its local state.")
+            try:
+                await asyncio.wait_for(self.wake_event.wait(), timeout=30)
+            except TimeoutError:
+                pass
+
     async def close(self):
         try:
+            if self.wake_worker is not None:
+                self.wake_worker.cancel()
+                await asyncio.gather(self.wake_worker, return_exceptions=True)
+                self.wake_worker = None
             if self.hook_runner is not None:
                 runner, self.hook_runner = self.hook_runner, None
                 await runner.cleanup()
@@ -131,22 +161,30 @@ class BridgeBot(discord.Client):
 
     async def submit_request(self, interaction, request, queue=None):
         queue = self.queue if queue is None else queue
-        number = None
 
         def create():
-            nonlocal number
-            number = queue.submit(interaction.user.id, interaction.id, request)
+            requester = interaction.user.id
+            tracked = self.outbox
+            if tracked is not None:
+                task_body(queue.config, requester, interaction.id, request)
+                try:
+                    tracked.reserve(queue.config, requester, interaction.id)
+                except sqlite3.Error:
+                    logging.warning("The wake outbox could not record an intent. Skipping the signal.")
+                    tracked = None
+            number = queue.submit(requester, interaction.id, request)
+            if tracked is not None:
+                try:
+                    tracked.bind(interaction.id, number)
+                except sqlite3.Error:
+                    logging.warning("Wake outbox could not bind a confirmed issue; reconciliation will check it.")
             return f"Request #{number} queued. Use /dot-status in this server's response channel. If this times out, ask the bridge owner before retrying."
 
         try:
             await self.run_private(interaction, create)
         finally:
-            if number is not None and self.features.wake_pr is not None:
-                try:
-                    await asyncio.to_thread(signal_wake, queue, number, self.features.wake_pr)
-                except BridgeError:
-                    # An optional wake failure must not undo the existing ticket or receipt.
-                    logging.warning("Wake signal failed for request #%d; manual and scheduled checks still work.", number)
+            if self.outbox is not None:
+                self.wake_event.set()
 
     def register_commands(self):
         scope = {"guild": self.guild_target} if self.guild_target is not None else {}
@@ -209,7 +247,7 @@ def load_config(path=".env"):
 
 
 def load_features(path=".env"):
-    known = ("GITHUB_WAKE_PR", "GITHUB_WEBHOOK_SECRET", "PORT", "GITHUB_WEBHOOK_STATE", "DISCORD_GUILD_STATE")
+    known = ("GITHUB_WAKE_PR", "GITHUB_WAKE_STATE", "GITHUB_WEBHOOK_SECRET", "PORT", "GITHUB_WEBHOOK_STATE", "DISCORD_GUILD_STATE")
     raw = dotenv_values(path, interpolate=False)
     values = {key: os.environ.get(key, raw.get(key)) or "" for key in known}
     wake = values["GITHUB_WAKE_PR"]
@@ -227,7 +265,10 @@ def load_features(path=".env"):
     guild_state = values["DISCORD_GUILD_STATE"] or ".dot-guilds.sqlite3"
     if guild_state == ":memory:" or any(ord(char) < 32 for char in guild_state):
         raise ValueError("DISCORD_GUILD_STATE must be a persistent file path.")
-    return Features(int(wake) if wake else None, secret, int(port) if secret else 8080, state, guild_state)
+    wake_state = values["GITHUB_WAKE_STATE"] or ".dot-wake.sqlite3"
+    if wake and (wake_state == ":memory:" or any(ord(char) < 32 for char in wake_state)):
+        raise ValueError("GITHUB_WAKE_STATE must be a persistent file path.")
+    return Features(int(wake) if wake else None, secret, int(port) if secret else 8080, state, guild_state, wake_state)
 
 
 def main(argv=None):
