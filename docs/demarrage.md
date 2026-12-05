@@ -57,3 +57,9 @@ Sous Windows, tu peux appeler directement `.\.venv\Scripts\python.exe` à la pla
 3. Lance `/dot-status number:<numéro>` avec le même compte Discord. Vérifie qu’un autre membre ne peut pas récupérer la réponse. Les demandes ne déclenchent pas un réveil instantané du Dot.
 
 **Commande absente ?** Vérifie que le bot est en ligne, installé sur le bon serveur et que ton rôle peut utiliser les commandes dans le salon. **Vérification GitHub en échec ?** Vérifie le nom, l’ID et la visibilité du dépôt, puis la portée et l’expiration du token. **Pas encore de réponse ?** Vérifie que ton Dot a bien relevé la file et écrit son résultat avec le marqueur prévu.
+
+## Options après le premier essai
+
+- [Recevoir un MP Discord à la fin d’une demande](webhook.md).
+- [Réveiller le Dot automatiquement via un événement GitHub](reveil.md), si ton interface prend en charge ce déclencheur.
+- [Publier dans un salon depuis un client compatible MCP](mcp-discord.md), avec un webhook Discord séparé et ta validation préalable.
