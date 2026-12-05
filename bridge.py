@@ -1,7 +1,7 @@
 """Private queue protocol. No Discord API, model calls, or task execution here."""
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -44,17 +44,24 @@ class Config:
     owner: int
     discord_token: str = field(repr=False)
     github_token: str = field(repr=False)
+    mode: str = 'fixed'
 
     @classmethod
     def from_env(cls, env):
         repo = env.get("GITHUB_QUEUE", "")
         if not REPO.fullmatch(repo):
             raise ValueError("GITHUB_QUEUE must be owner/repository, without a URL")
-        guild, channel, role = (env_id(env, k) for k in ("DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID", "DISCORD_ROLE_ID"))
-        if role == guild:
-            raise ValueError("DISCORD_ROLE_ID cannot be the @everyone role")
+        mode = env.get("DISCORD_MODE", "fixed") or "fixed"
+        if mode not in {"fixed", "multi"}:
+            raise ValueError("DISCORD_MODE must be fixed or multi.")
+        if mode == "multi":
+            guild, channel, role = 0, 0, 0  # No queue operations until a guild route is resolved.
+        else:
+            guild, channel, role = (env_id(env, k) for k in ("DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID", "DISCORD_ROLE_ID"))
+            if role == guild:
+                raise ValueError("DISCORD_ROLE_ID cannot be the @everyone role")
         return cls(guild, channel, role, repo, env_id(env, "GITHUB_QUEUE_ID"), env_id(env, "GITHUB_OWNER_ID"),
-                   env_secret(env, "DISCORD_TOKEN"), env_secret(env, "GITHUB_TOKEN"))
+                   env_secret(env, "DISCORD_TOKEN"), env_secret(env, "GITHUB_TOKEN"), mode)
 
 
 def allowed(config, guild, channel, roles):
@@ -67,6 +74,8 @@ def valid_text(value, limit):
 
 
 def task_body(config, requester, interaction, request):
+    if not positive_id(config.guild) or not positive_id(config.channel):
+        raise BridgeError("This server has not been configured.")
     if not positive_id(requester) or not positive_id(interaction) or not valid_text(request.strip(), 1500):
         raise BridgeError("Enter a non-empty request of at most 1,500 characters.")
     data = {"guild": config.guild, "channel": config.channel, "requester": requester,
@@ -88,8 +97,8 @@ def unique_object(items):
     return result
 
 
-def parse_ticket(config, issue):
-    if not isinstance(issue, dict) or "pull_request" in issue or identity(issue) != config.owner:
+def ticket_fields(owner, issue):
+    if not isinstance(issue, dict) or "pull_request" in issue or not positive_id(identity(issue)) or identity(issue) != owner:
         return None
     body = issue.get("body")
     if not isinstance(body, str) or not body.startswith(PREFIX) or len(body) > 10_000:
@@ -101,11 +110,17 @@ def parse_ticket(config, issue):
     if not isinstance(data, dict) or data.keys() != TASK_KEYS:
         return None
     if (not all(positive_id(data[key]) for key in ("guild", "channel", "requester", "interaction"))
-            or (data["guild"], data["channel"]) != (config.guild, config.channel)
             or not valid_text(data["request"], 1500)
             or issue.get("title") != f"Dot request {data['interaction']}"):
         return None
     return data
+
+
+def parse_ticket(config, issue):
+    data = ticket_fields(config.owner, issue)
+    if data and (data["guild"], data["channel"]) == (config.guild, config.channel):
+        return data
+    return None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -117,6 +132,13 @@ class Queue:
     def __init__(self, config):
         self.config = config
         self.opener = build_opener(NoRedirect)
+
+    def for_route(self, route):
+        if self.config.mode != "multi" and (route.guild, route.requests, route.role) != (
+            self.config.guild, self.config.channel, self.config.role
+        ):
+            raise BridgeError("Unexpected server configuration.")
+        return Queue(replace(self.config, guild=route.guild, channel=route.requests, role=route.role))
 
     def call(self, endpoint="", body=None):
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -151,6 +173,8 @@ class Queue:
         return number
 
     def status(self, number, requester):
+        if not positive_id(self.config.guild) or not positive_id(self.config.channel):
+            raise BridgeError("This server has not been configured.")
         if type(number) is not int or not 1 <= number <= ISSUE_LIMIT:
             raise BridgeError("Request not found for this account.")
         self.verify_private()

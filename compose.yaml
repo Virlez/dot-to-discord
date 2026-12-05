@@ -4,3 +4,8 @@ services:
     env_file:
       - .env
     restart: unless-stopped
+    volumes:
+      - webhook-state:/var/lib/dot-bridge
+
+volumes:
+  webhook-state:

@@ -1,18 +1,18 @@
-# Notification privée par webhook GitHub
+# Private completion notifications through a GitHub webhook
 
-Ce module facultatif prévient le demandeur en MP Discord quand ton Dot ajoute un résultat à l’issue privée. Le MP **ne contient ni la réponse ni le texte de la demande** : la réponse reste accessible via `/dot-status` dans le salon d’origine. Un membre qui n’a plus le rôle autorisé n’est pas notifié. Si les MP sont fermés, rien n’est publié dans un salon.
+This optional integration sends the requester a generic Discord DM when the Dot writes an approved result to the private issue. The DM contains neither the request nor the response. The requester uses `/dot-status` in the configured reply channel to see the response. Notification requires the request to match the server's active route and the requester to retain the allowed role. If Discord DMs are unavailable, nothing is posted to a channel.
 
-1. Génère un secret aléatoire, par exemple avec `openssl rand -hex 32`. Stocke-le dans `GITHUB_WEBHOOK_SECRET` sur l’hébergeur et dans le champ **Secret** du webhook GitHub. Ne le mets pas dans le code ou dans le chat.
-2. Expose le port du worker derrière une URL **HTTPS** que GitHub peut joindre. Le port interne est `PORT` (par défaut `8080`). Configure `GITHUB_WEBHOOK_STATE` vers un fichier SQLite sur un volume persistant et accessible en écriture au worker. Ne déploie qu’une instance.
-3. Dans les réglages du **dépôt privé**, crée un webhook dont l’URL finit par `/webhooks/github`, sélectionne `application/json` et coche uniquement **Issue comments**. Conserve la validation TLS.
-4. Fais un essai sur une demande inoffensive. Après le commentaire de résultat approuvé, confirme que le demandeur reçoit le MP et que `/dot-status` affiche la réponse. Vérifie aussi qu’une nouvelle livraison du même événement ne renvoie pas de MP.
+1. Generate a random secret, for example with `openssl rand -hex 32`. Put the same value in the host's `GITHUB_WEBHOOK_SECRET` and the GitHub webhook's **Secret** field. Do not save it in source control or chat.
+2. Expose the worker behind a GitHub-reachable **HTTPS** URL. The internal port is `PORT` (defaults to `8080`). Set `GITHUB_WEBHOOK_STATE` to an SQLite file on a writable persistent volume. Run one worker per bot.
+3. In the **private queue repository** settings, add a webhook ending in `/webhooks/github`. Use `application/json`, select only **Issue comments**, and keep TLS verification enabled.
+4. Test with an approved result for a harmless request. Check that the right requester gets one generic DM and can read the reply through `/dot-status`. Resend that delivery and verify no duplicate DM appears.
 
-Avec Docker Compose, l’option ci-dessous monte un volume et n’ouvre le port que sur la boucle locale. Il faut configurer ton propre proxy HTTPS vers ce port pour recevoir GitHub. Sur un hébergeur, utilise ses variables et son volume au lieu de cet exemple.
+The Docker Compose override binds only to localhost. You must provide an HTTPS proxy if you use it to receive GitHub deliveries. On a hosting platform, configure its variables and persistent volume instead.
 
 ```sh
 docker compose -f compose.yaml -f compose.webhook.yaml up --build -d
 ```
 
-Le worker valide la signature HMAC, l’identité du dépôt et de l’auteur, puis relit le ticket et le commentaire exacts via l’API avant la notification. Il réserve au plus **un MP par demande** dans SQLite avant de l’envoyer. Un HTTP `202` signifie « événement accepté », pas « MP remis ». En cas de redémarrage avant la réservation, tu peux relivrer l’événement depuis GitHub. Après la réservation, un envoi ambigu n’est pas retenté pour éviter un doublon : utilise `/dot-status`. Conserver le volume garde cette protection après redémarrage.
+The worker checks the HMAC signature, repository and numeric author, then re-reads the exact issue and comment through GitHub. It reserves at most **one DM per issue** in SQLite before sending. HTTP `202` means acceptance, not delivery. After a restart before reservation, redelivery is possible through GitHub. A delivery that became ambiguous after reservation is not retried automatically; use `/dot-status`. Keep the persistent volume to preserve this behavior across restarts.
 
-La [documentation officielle GitHub](https://docs.github.com/fr/webhooks/using-webhooks/validating-webhook-deliveries) détaille la configuration et la validation de la signature. Ce webhook est le trajet **GitHub vers le bot**, pas un réveil du Dot et pas un webhook de publication publique.
+See [GitHub's webhook validation documentation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries). This is a **GitHub-to-bot** webhook, not a Dot trigger or a public publishing webhook.

@@ -9,3 +9,5 @@ __pycache__/
 
 .dot-webhook.sqlite3*
 .mcp-venv/
+
+.dot-guilds.sqlite3*

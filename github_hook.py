@@ -11,7 +11,7 @@ import sqlite3
 
 from aiohttp import web
 
-from bridge import ISSUE_LIMIT, RESULT, identity, parse_ticket, positive_id, unique_object, valid_text
+from bridge import ISSUE_LIMIT, RESULT, identity, parse_ticket, positive_id, ticket_fields, unique_object, valid_text
 
 MAX_BODY = 1024 * 1024
 MAX_PENDING = 32
@@ -25,6 +25,8 @@ class Notice:
     comment_id: int
     requester: int
     interaction: int
+    guild: int
+    channel: int
     body: str = field(repr=False)
 
 
@@ -63,7 +65,7 @@ def result_body(comment, owner):
     return None
 
 
-def parse_notice(config, event):
+def parse_notice(config, event, *, multi=False):
     if not isinstance(event, dict) or event.get("action") != "created":
         return None
     repo = event.get("repository")
@@ -74,7 +76,7 @@ def parse_notice(config, event):
             or not isinstance(sender, dict) or not positive_id(sender.get("id")) or sender["id"] != config.owner):
         return None
     issue = event.get("issue")
-    ticket = parse_ticket(config, issue)
+    ticket = ticket_fields(config.owner, issue) if multi else parse_ticket(config, issue)
     if ticket is None or not positive_id(identity(issue)):
         return None
     number = issue.get("number")
@@ -85,7 +87,7 @@ def parse_notice(config, event):
     comment_id = comment.get("id")
     if not positive_id(comment_id):
         return None
-    return Notice(number, comment_id, ticket["requester"], ticket["interaction"], body)
+    return Notice(number, comment_id, ticket["requester"], ticket["interaction"], ticket["guild"], ticket["channel"], body)
 
 
 def verify_notice(queue, notice):
@@ -95,6 +97,7 @@ def verify_notice(queue, notice):
     ticket = parse_ticket(queue.config, issue)
     if (ticket is None or not positive_id(identity(issue))
             or type(issue.get("number")) is not int or issue["number"] != notice.number
+            or (ticket["guild"], ticket["channel"]) != (notice.guild, notice.channel)
             or ticket["requester"] != notice.requester or ticket["interaction"] != notice.interaction):
         return False
     comment = queue.call(f"/issues/comments/{notice.comment_id}")
@@ -106,7 +109,7 @@ def verify_notice(queue, notice):
             and result_body(comment, queue.config.owner) == notice.body)
 
 
-def make_app(queue, secret, state_path, notify):
+def make_app(queue, secret, state_path, notify, *, route_queue=None):
     if not isinstance(secret, str) or not secret.strip():
         raise ValueError("A webhook signing secret is required.")
     if not state_path or str(state_path) == ":memory:":
@@ -121,10 +124,14 @@ def make_app(queue, secret, state_path, notify):
             try:
                 if await asyncio.to_thread(receipts.contains, notice.number):
                     continue
-                if not await asyncio.to_thread(verify_notice, queue, notice):
+                scoped = queue if route_queue is None else await route_queue(notice.guild, notice.channel)
+                if scoped is None or not await asyncio.to_thread(verify_notice, scoped, notice):
                     continue
                 if await asyncio.to_thread(receipts.reserve, notice.number):
-                    await notify(notice.requester, notice.number)
+                    if route_queue is None:
+                        await notify(notice.requester, notice.number)
+                    else:
+                        await notify(notice.requester, notice.number, notice.guild, notice.channel)
             except Exception:
                 # Do not log request content, credentials, or external exception payloads.
                 LOG.warning("GitHub notification did not complete; the requester can use /dot-status.")
@@ -155,7 +162,7 @@ def make_app(queue, secret, state_path, notify):
             event = json.loads(body, object_pairs_hook=unique_object)
         except (ValueError, RecursionError):
             return web.Response(status=400)
-        notice = parse_notice(queue.config, event)
+        notice = parse_notice(queue.config, event, multi=route_queue is not None)
         if notice is None:
             return web.Response(status=204)
         try:
@@ -170,9 +177,9 @@ def make_app(queue, secret, state_path, notify):
     return app, pending
 
 
-async def start_hook(queue, secret, port, state_path, notify):
+async def start_hook(queue, secret, port, state_path, notify, *, route_queue=None):
     """Start the HTTP listener, returning the runner for shutdown with cleanup()."""
-    app, _pending = make_app(queue, secret, state_path, notify)
+    app, _pending = make_app(queue, secret, state_path, notify, route_queue=route_queue)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
